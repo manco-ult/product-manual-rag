@@ -33,9 +33,9 @@ class AnswerOutputNode(BaseNode):
             self._push_existing_answer(state)
         else:
             # 2.没有答案，构建提示词，调用LLM生成答案
-            prompt = self._build_prompt(state)
+            prompt, web_sources = self._build_prompt(state)
             state['prompt'] = prompt
-            self._generage_answer(state, prompt)
+            self._generate_answer(state, prompt, web_sources)
 
         # 3.写入历史记录
         self._write_history(state)
@@ -85,7 +85,7 @@ class AnswerOutputNode(BaseNode):
     # ================================================================== #
     #                    LLM 生成                                          #
     # ================================================================== #
-    def _generage_answer(self, state: QueryGraphState, prompt: str):
+    def _generate_answer(self, state: QueryGraphState, prompt: str, web_sources: dict):
         """调用LLM生成答案(流式、非流式)"""
         self.log_step("generating answer", "生成答案")
         llm_client = AIClients.get_llm_openai(False)
@@ -98,6 +98,16 @@ class AnswerOutputNode(BaseNode):
             state["answer"] = self._stream_generate(llm_client, prompt, task_id)
         else:
             state["answer"] = self._invoke_generate(llm_client, prompt)
+
+        # 引用链接由服务端按本轮实际送入模型的文档编号补齐。
+        references = [f"{label} {title}\n{url}" for label, (title, url) in web_sources.items()
+                      if label in state["answer"]]
+        if references:
+            suffix = "\n\n【网页来源】\n" + "\n".join(references)
+            state["answer"] += suffix
+            if state.get("is_stream"):
+                push_sse_event(task_id, SSEEvent.DELTA, {"delta": suffix})
+        if not state.get("is_stream"):
             set_task_result(task_id, "answer", state["answer"])
 
     def _stream_generate(self, llm_client, prompt, task_id):
@@ -138,7 +148,7 @@ class AnswerOutputNode(BaseNode):
         item_names = state.get("item_names", [])
 
         # 2.格式化上下文文档
-        context_str, char_budget = self._format_reranked_docs(state.get("reranked_docs"), char_budget)
+        context_str, char_budget, web_sources = self._format_reranked_docs(state.get("reranked_docs"), char_budget)
 
         # 3.格式化历史对话
         history_str, char_budget = self._format_chat_history(state.get("history", []), char_budget)
@@ -149,20 +159,23 @@ class AnswerOutputNode(BaseNode):
             history=history_str or "无历史记录",
             item_names=",".join(item_names),
             question=question
-        )
+        ), web_sources
 
-    def _format_reranked_docs(self, reranked_docs: List[Dict[str, Any]], char_budget: int) -> Tuple[str, int]:
+    def _format_reranked_docs(self, reranked_docs: List[Dict[str, Any]], char_budget: int) -> tuple[str, int, dict]:
         """格式化重排序文档，带字符预算控制"""
 
         used_chars = 0
         formatted_lines = []
 
-        for idx, doc in enumerate(reranked_docs, 1):  # 索引从1开始，不是从0开始啦
+        web_sources = {}
+        for idx, doc in enumerate(reranked_docs, 1):
             content = doc.get("content", "").strip()
             if not content:
                 continue
-            meta_tags = [f"[{idx}]"]
-            for field in ("source", "chunk_id", "url", "title"):
+            is_web = doc.get("source") == "web"
+            label = f"[网页{idx}]" if is_web else f"[{idx}]"
+            meta_tags = [label]
+            for field in ("source", "chunk_id", "title"):
                 value = doc.get(field)
                 if value is not None and str(value).strip():
                     meta_tags.append(f"[{field}={str(value).strip()}]")
@@ -172,9 +185,11 @@ class AnswerOutputNode(BaseNode):
             doc_entry = " ".join(meta_tags) + "\n" + content
             if used_chars + len(doc_entry) > char_budget:
                 break
+            if is_web and doc.get("url"):
+                web_sources[label] = (doc.get("title") or "网页", doc["url"])
             formatted_lines.append(doc_entry)
             used_chars += len(doc_entry) + 2
-        return "\n\n".join(formatted_lines), char_budget - used_chars
+        return "\n\n".join(formatted_lines), char_budget - used_chars, web_sources
 
     def _format_chat_history(self, chat_history: List[Dict], char_budget) -> Tuple[str, int]:
         """格式化历史对话，带字符预算控制"""

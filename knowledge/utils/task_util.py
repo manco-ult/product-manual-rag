@@ -35,6 +35,7 @@ _NODE_NAME_TO_CN: Dict[str, str] = {
     "answer_output_node": "生成答案",
     "rerank_node": "重排序",
     "rrf_node": "倒排融合",
+    "deepseek_search_node": "DeepSeek 联网搜索",
     "web_search_mcp_node": "网络搜索",
     "vector_search_node": "切片搜索",
     "hyde_search_node": "切片搜索(假设性文档)"

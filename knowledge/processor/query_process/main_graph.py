@@ -59,7 +59,7 @@ def create_query_graph() -> CompiledStateGraph:
              ┌─────┼──────────┐                            │
              │     │          │                            │
              v     v          v                            │
-        embedding  hyde    web_mcp                         │
+        embedding  hyde    web_search                      │
              │     │          │                            │
              └─────┼──────────┘                            │
                    │                                       │
@@ -98,7 +98,11 @@ def create_query_graph() -> CompiledStateGraph:
 
     search_nodes = ["search_embedding", "search_embedding_hyde"]
     config = get_config()
-    if config.mcp_dashscope_api_key and config.mcp_dashscope_base_url:
+    if config.deepseek_search_enabled:
+        from knowledge.processor.query_process.nodes.deepseek_search import DeepSeekSearchNode
+        nodes["deepseek_search"] = DeepSeekSearchNode(config)
+        search_nodes.append("deepseek_search")
+    elif config.mcp_dashscope_api_key and config.mcp_dashscope_base_url:
         from knowledge.processor.query_process.nodes.web_search_mcp import WebSearchMcpNode
         nodes["web_search_mcp"] = WebSearchMcpNode()
         search_nodes.append("web_search_mcp")

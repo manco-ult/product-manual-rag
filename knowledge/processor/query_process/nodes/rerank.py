@@ -28,7 +28,7 @@ class RerankNode(BaseNode):
         # 若为空或不存在，则回退取 original_query（原始查询），确保 user_query 始终有值。
         user_query = state.get("rewritten_query", "") or state.get("original_query", "")
 
-        # 2.合并多源文档 【  RRF结果 + Web MCP结果】
+        # 2.合并多源文档 【  RRF结果 + Web结果】
         merged_multi_docs: List[Dict[str, Any]] = self._merge_multi_source__docs(state)
 
         # 3.Rerank精排
@@ -43,7 +43,7 @@ class RerankNode(BaseNode):
         return state
 
     def _merge_multi_source__docs(self, state: QueryGraphState) -> List[Dict[str, Any]]:
-        """合并本地 RRF文档 和  Web MCP搜索文档"""
+        """合并本地 RRF文档 和  Web搜索文档"""
         final_docs = []
 
         for rrf_doc in (state.get("rrf_chunks") or []):

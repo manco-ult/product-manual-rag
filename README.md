@@ -1,6 +1,6 @@
 # Product Manual RAG · 产品手册图文问答
 
-上传 PDF 或 Markdown 手册，用自然语言查询设备的接口、指示灯和操作步骤。系统先确认产品型号，再检索对应手册，逐段返回回答，并在需要时展示手册原图。
+上传 PDF 或 Markdown 手册，用自然语言查询设备的接口、指示灯和操作步骤。系统先确认产品型号，再检索对应手册，逐段返回回答，并在需要时展示手册原图。开启 DeepSeek 联网搜索后，还能从回答中的引用跳转到相关网页。
 
 [图文问答](#图文问答) · [手册导入](#手册导入) · [检索流程](#检索流程) · [本地运行](#本地运行) · [接口示例](#接口示例) · [源码导航](#源码导航)
 
@@ -32,14 +32,16 @@ flowchart TD
     E --> G[RRF 融合排序]
     F --> G
     G --> H[BGE Reranker 重排与截断]
-    H --> I[依据手册片段生成回答]
-    I --> J[SSE 输出正文与插图引用]
+    D -. 可选 .-> W[DeepSeek 网页搜索与型号过滤]
+    W --> H
+    H --> I[依据入选手册和网页生成回答]
+    I --> J[SSE 输出正文、网页来源与手册插图]
     I --> K[MongoDB 保存会话]
 ```
 
 - **让图片可以被文字检索**。MinerU 将 PDF 转为 Markdown。视觉模型结合插图和上下文生成中文描述，导入服务保留图片引用，把原件与插图存入 MinIO。前端通过问答服务读取插图。
 - **先匹配型号，再检索内容**。Milvus 分别保存产品名称和手册片段。确认型号后，两路查询都使用 BGE-M3 生成稠密与稀疏向量，兼顾语义和具体的型号、术语。
-- **区分检索线索与回答依据**。HyDE 生成的假设文档只用于召回。RRF 按片段 ID 合并两路排名，重排模型再按问题与片段的相关性筛选，回答模型读取入选的手册内容。
+- **区分检索线索与回答依据**。HyDE 生成的假设文档只用于召回。RRF 按片段 ID 合并两路排名，重排模型再按问题与片段的相关性筛选，回答模型读取入选的手册片段和网页摘要。
 
 ## 本地运行
 
@@ -81,6 +83,21 @@ mineru --help
 下载两套 BGE 权重，放到表中目录或修改 `BGE_M3_PATH` 和 `BGE_RERANKER_LARGE`。路径相对仓库根目录解析，支持 `~`。默认使用 CPU，使用 GPU 时可设 `BGE_DEVICE=cuda:0`，按硬件能力启用 `BGE_FP16=1`。
 
 配置兼容 OpenAI 接口的 `OPENAI_API_BASE`、`DEEPSEEK_API_KEY` 或 `OPENAI_API_KEY`，以及 `LLM_DEFAULT_MODEL`、`ITEM_MODEL`、`VL_MODEL`。图文导入要求视觉模型支持图片输入。若设置 `MODEL_ENV_FILE`，模型地址、密钥与模型名统一从该文件读取。
+
+#### 可选的 DeepSeek 联网搜索
+
+使用 DeepSeek 官方模型端点时，可在 `knowledge/.env` 中打开[网页搜索 API](https://api-docs.deepseek.com/zh-cn/guides/search/)，重启问答服务生效。示例默认关闭，直接调用 Search 会单独计费。
+
+```dotenv
+DEEPSEEK_SEARCH_ENABLED=true
+DEEPSEEK_SEARCH_COUNT=3
+DEEPSEEK_SEARCH_TIMEOUT=5
+```
+
+- 型号确认后，每轮将改写后的问题发给 DeepSeek 一次，可能包含历史对话中提取的条件。涉及敏感信息时请关闭此功能。需要澄清型号时跳过检索。
+- 搜索与本地两路检索并行。标题和摘要按可识别的型号代码过滤，候选与本地 RRF 结果一起重排。网页编号对应重排后的文档位置。回答引用的网页链接由服务端补齐，插图仍来自本地手册。
+- 搜索超时、限流或响应无效时继续使用本地手册。若两个搜索开关同时开启，只调用 DeepSeek。要关闭网页检索，请将 `DEEPSEEK_SEARCH_ENABLED` 和 `DASHSCOPE_MCP_ENABLED` 都设为 `false`。
+- 例如导入 B3-211H 手册后，可问“华为显示器 B3-211H 的屏幕尺寸和刷新率是多少？请结合网上公开的产品参数回答，标明网页来源。”展开问答进度查看搜索步骤。搜索结果及引用数量会随网页内容与重排结果变化。
 
 ### 3. 启动两个服务
 
@@ -134,10 +151,10 @@ curl -N "http://127.0.0.1:8001/stream/<task_id>"
 | --- | --- |
 | [导入工作流](knowledge/processor/import_process/main_graph.py) · [图片处理](knowledge/processor/import_process/nodes/md_img.py) | PDF 与 Markdown 分支、插图描述、文档切分和索引构建 |
 | [问答工作流](knowledge/processor/query_process/main_graph.py) · [产品确认](knowledge/processor/query_process/nodes/item_name_confirm.py) | 多轮问题改写、型号澄清和检索分支 |
-| [双路融合](knowledge/processor/query_process/nodes/rrf.py) · [重排](knowledge/processor/query_process/nodes/rerank.py) | 合并候选片段、相关性评分和动态截断 |
+| [网页搜索](knowledge/processor/query_process/nodes/deepseek_search.py) · [双路融合](knowledge/processor/query_process/nodes/rrf.py) · [重排](knowledge/processor/query_process/nodes/rerank.py) | 合并候选片段、相关性评分和动态截断 |
 | [问答路由](knowledge/api/query_router.py) · [事件队列](knowledge/utils/sse_util.py) · [聊天页](knowledge/front/chat.html) | 提交任务、推送流式事件、加载手册插图 |
 
-运行离线测试可检查配置路径、页面同源请求、PDF 命令参数与提示词变量。
+运行离线测试可检查配置路径、页面同源请求、PDF 命令参数、提示词变量以及搜索过滤与异常降级。
 
 ```bash
 python -m unittest discover -s tests -v

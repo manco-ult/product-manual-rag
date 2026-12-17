@@ -93,7 +93,17 @@ class QueryConfig:
         default_factory=lambda: os.getenv("ENTITY_NAME_COLLECTION", "")
     )
 
-    # ====================MCP 配置 ====================
+    deepseek_search_enabled: bool = field(
+        default_factory=lambda: os.getenv("DEEPSEEK_SEARCH_ENABLED", "false").lower() == "true"
+    )
+    deepseek_search_count: int = field(
+        default_factory=lambda: int(os.getenv("DEEPSEEK_SEARCH_COUNT", "3"))
+    )
+    deepseek_search_timeout: float = field(
+        default_factory=lambda: float(os.getenv("DEEPSEEK_SEARCH_TIMEOUT", "5"))
+    )
+
+    # ==================== MCP 配置 ====================
     mcp_dashscope_api_key: str = field(
         default_factory=lambda: os.getenv("DASHSCOPE_API_KEY", "")
         if os.getenv("DASHSCOPE_MCP_ENABLED", "").lower() == "true" else "",
@@ -103,6 +113,14 @@ class QueryConfig:
         default_factory=lambda: os.getenv("MCP_DASHSCOPE_BASE_URL", "")
     )
 
+    def __post_init__(self):
+        if self.deepseek_search_enabled:
+            if self.openai_api_base.rstrip("/") not in ("https://api.deepseek.com", "https://api.deepseek.com/v1"):
+                raise ValueError("DeepSeek 搜索只能复用 api.deepseek.com 的模型密钥")
+            if not 1 <= self.deepseek_search_count <= 50:
+                raise ValueError("DEEPSEEK_SEARCH_COUNT 应为 1 到 50")
+            if not 0 < self.deepseek_search_timeout <= 60:
+                raise ValueError("DEEPSEEK_SEARCH_TIMEOUT 应大于 0 且不超过 60 秒")
 
     @classmethod
     def from_env(cls) -> "QueryConfig":

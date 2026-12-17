@@ -180,6 +180,8 @@
 
     .bubble:has(.answer){white-space:normal}
     .answer-text{white-space:pre-wrap}
+    .web-sources{margin-top:12px;display:grid;gap:6px;font-size:13px}
+    .web-sources a{color:#83caff;overflow-wrap:anywhere}
     .answer-images{
       margin-top:10px;
       display:flex;
@@ -361,7 +363,8 @@
         if(/^\/[^/]+\/[^/]+\/[\da-f]{64}\.(?:jpe?g|png|webp|gif|bmp)$/i.test(url.pathname)){
           return API_BASE + '/manual-images' + url.pathname;
         }
-        return url.href;
+        if(url.origin === window.location.origin && url.pathname.startsWith('/manual-images/')) return url.href;
+        return '';
       }catch{
         return '';
       }
@@ -476,7 +479,8 @@
     }
 
     function renderAnswerWithImages(containerEl, answerText, candidateImageUrls, streaming = false){
-      const { text, images } = parseAnswerAndImages(answerText);
+      const [answer, references] = String(answerText || '').split('\n\n【网页来源】\n');
+      const { text, images } = parseAnswerAndImages(answer);
       const candidates = Array.isArray(candidateImageUrls) ? candidateImageUrls : [];
       const sources = new Set([...images, ...candidates, ...extractUrlsLoose(text)]
         .filter(isImageUrl).map(imageSource).filter(Boolean));
@@ -491,6 +495,19 @@
         textEl.className = 'answer-text';
         textEl.textContent = body || '（已完成，但未返回答案）';
         containerEl.appendChild(textEl);
+      }
+      if(!streaming && references){
+        const links = document.createElement('div');
+        links.className = 'web-sources';
+        for(const [, label, url] of references.matchAll(/^(\[网页\d+\] .+)\n(https?:\/\/\S+)$/gm)){
+          const link = document.createElement('a');
+          link.href = url;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.textContent = label;
+          links.appendChild(link);
+        }
+        if(links.childElementCount) containerEl.appendChild(links);
       }
       // 流式增量中的地址可能尚未完整，收到最终答案后再加载图片。
       if(streaming || !sources.size) return;
