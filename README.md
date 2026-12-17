@@ -2,7 +2,7 @@
 
 上传 PDF 或 Markdown 手册，用自然语言查询设备的接口、指示灯和操作步骤。系统先确认产品型号，再检索对应手册，逐段返回回答，并在需要时展示手册原图。开启 DeepSeek 联网搜索后，还能从回答中的引用跳转到相关网页。
 
-[图文问答](#图文问答) · [手册导入](#手册导入) · [检索流程](#检索流程) · [本地运行](#本地运行) · [接口示例](#接口示例) · [源码导航](#源码导航)
+[图文问答](#图文问答) · [手册导入](#手册导入) · [检索流程](#检索流程) · [本地运行](#本地运行) · [存储部署与备份](deploy/README.md) · [接口示例](#接口示例) · [源码导航](#源码导航)
 
 ## 图文问答
 
@@ -56,7 +56,6 @@ python3.11 -m venv .venv
 source .venv/bin/activate
 python -m pip install torch torchvision
 python -m pip install -r knowledge/requirements.txt
-test -f knowledge/.env || cp knowledge/.env.example knowledge/.env
 ```
 
 使用 GPU 时，请按设备和 CUDA 环境选择 PyTorch 安装包。若需导入 PDF，建议用 uv 单独安装 MinerU，避免解析和检索依赖互相影响。
@@ -70,7 +69,16 @@ mineru --help
 
 ### 2. 配置存储和模型
 
-先启动以下三个服务，按 [配置示例](knowledge/.env.example) 编辑本机的 `knowledge/.env`。导入与问答必须使用同一组集合和存储桶。
+**首次部署**　使用 Docker Compose v2 启动依赖。初始化脚本生成随机密码，并将存储连接参数写入两份本地配置。已有文件会保留，请按[部署指南](deploy/README.md)核对已有配置。
+
+```bash
+python deploy/init_env.py
+docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait
+```
+
+[Compose 模板](deploy/compose.yaml) 启动五个容器。Milvus 的元数据、内部对象与本地数据分别使用独立命名卷。手册文件另存于应用 MinIO，会话写入 MongoDB。容器重建后可继续挂载原卷。[备份与恢复](deploy/README.md#停机备份)覆盖六个卷。
+
+**已有存储服务**　跳过以上两条命令，按[配置示例](knowledge/.env.example)创建或编辑 `knowledge/.env`。导入与问答必须使用同一组集合和存储桶。
 
 | 组件 | 示例地址或目录 | 用途 |
 | --- | --- | --- |

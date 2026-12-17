@@ -67,3 +67,6 @@ milvus/
 minio_data/
 .minio/
 docker-compose.override.yml
+*.tar.gz
+*.tar.gz.sha256
+*.tar.gz.partial.*

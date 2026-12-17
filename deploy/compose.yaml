@@ -1,0 +1,115 @@
+name: product-manual-rag
+
+# Local dependencies only. The query and import APIs run on the host.
+x-check: &check
+  interval: 5s
+  timeout: 5s
+  retries: 24
+  start_period: 10s
+
+services:
+  etcd:
+    image: quay.io/coreos/etcd:v3.5.18
+    restart: unless-stopped
+    command:
+      - etcd
+      - --advertise-client-urls=http://etcd:2379
+      - --listen-client-urls=http://0.0.0.0:2379
+      - --data-dir=/etcd
+      - --auto-compaction-mode=revision
+      - --auto-compaction-retention=1000
+      - --quota-backend-bytes=4294967296
+    volumes:
+      - etcd-data:/etcd
+    healthcheck:
+      <<: *check
+      test: ["CMD", "etcdctl", "endpoint", "health"]
+
+  milvus-minio:
+    image: quay.io/minio/minio:RELEASE.2024-12-18T13-15-44Z
+    restart: unless-stopped
+    command: server /data
+    environment:
+      MINIO_ROOT_USER: ${MILVUS_MINIO_USER:?Set MILVUS_MINIO_USER}
+      MINIO_ROOT_PASSWORD: ${MILVUS_MINIO_PASSWORD:?Set MILVUS_MINIO_PASSWORD}
+    volumes:
+      - milvus-minio-data:/data
+    healthcheck:
+      <<: *check
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/minio/health/live"]
+
+  milvus:
+    image: milvusdb/milvus:v2.5.5
+    restart: unless-stopped
+    stop_grace_period: 2m
+    command: ["milvus", "run", "standalone"]
+    environment:
+      ETCD_ENDPOINTS: etcd:2379
+      MINIO_ADDRESS: milvus-minio:9000
+      MINIO_ACCESS_KEY_ID: ${MILVUS_MINIO_USER:?Set MILVUS_MINIO_USER}
+      MINIO_SECRET_ACCESS_KEY: ${MILVUS_MINIO_PASSWORD:?Set MILVUS_MINIO_PASSWORD}
+    ports:
+      - "127.0.0.1:${MILVUS_PORT:-19530}:19530"
+    volumes:
+      - milvus-data:/var/lib/milvus
+    depends_on:
+      etcd:
+        condition: service_healthy
+      milvus-minio:
+        condition: service_healthy
+    healthcheck:
+      <<: *check
+      test: ["CMD", "curl", "-fsS", "http://localhost:9091/healthz"]
+
+  minio:
+    image: quay.io/minio/minio:RELEASE.2024-12-18T13-15-44Z
+    restart: unless-stopped
+    command: server /data
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:?Set MINIO_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:?Set MINIO_SECRET_KEY}
+    ports:
+      - "127.0.0.1:${MINIO_PORT:-9000}:9000"
+    volumes:
+      - manual-files:/data
+    healthcheck:
+      <<: *check
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/minio/health/live"]
+
+  mongo:
+    # MongoDB 8.2.6
+    image: mongo@sha256:ff848032d55c5cecc8288ead2e87dd30d2d43192968c63c608f3c69454e3cd82
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER:?Set MONGO_USER}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:?Set MONGO_PASSWORD}
+    ports:
+      - "127.0.0.1:${MONGO_PORT:-27017}:27017"
+    volumes:
+      - mongo-data:/data/db
+      - mongo-config:/data/configdb
+    healthcheck:
+      <<: *check
+      test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.adminCommand({ping: 1}).ok ? 0 : 1)"]
+
+  # Started only by volumes.sh. Keep these mount points in sync with services above.
+  archive:
+    profiles: ["tools"]
+    image: python:3.12-slim
+    network_mode: none
+    volumes:
+      - etcd-data:/snapshot/etcd
+      - milvus-minio-data:/snapshot/milvus-minio
+      - milvus-data:/snapshot/milvus
+      - manual-files:/snapshot/manual-files
+      - mongo-data:/snapshot/mongo
+      - mongo-config:/snapshot/mongo-config
+    working_dir: /snapshot
+
+volumes:
+  etcd-data:
+  milvus-minio-data:
+  milvus-data:
+  manual-files:
+  mongo-data:
+  mongo-config:
